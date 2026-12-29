@@ -1,0 +1,19 @@
+{
+  "capital": 1000000,
+  "mainCostKey": "realMidImpact",
+  "costScenarios": [
+    "base7",
+    "stress20",
+    "realOpt",
+    "realMid",
+    "realCons",
+    "realOptImpact",
+    "realMidImpact",
+    "realConsImpact"
+  ],
+  "risk": {
+    "warnDD": -0.25,
+    "haltDD": -0.3,
+    "resumeHaltAt": ""
+  }
+}

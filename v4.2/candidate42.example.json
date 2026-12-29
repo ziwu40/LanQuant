@@ -1,0 +1,95 @@
+{
+  "id": "lanquant42-candidate-v1",
+  "name": "澜研 4.2 候选（维持 4.1 规则 M0-5日；并行观察 M1/M1IND/M2 与10日持有/缓冲）",
+  "primary": {
+    "model": "M0",
+    "horizon": 5,
+    "fee": 0.0007,
+    "rule": "4.2 候选沿用 4.1 规则：M0（8棵深度2树，5日方向，2019-2023训练，2024选参），信号日收盘评分，下一交易日开盘买入，信号日+5交易日收盘卖出",
+    "selection": {
+      "signalEveryTradingDays": 5,
+      "maxHoldings": 10,
+      "maxPerSector": 2,
+      "maxWeight": 0.08,
+      "capBasis": "signal-day amount 1%",
+      "tieBreak": [
+        "score desc",
+        "signal-day amount desc",
+        "turnover asc",
+        "price asc"
+      ],
+      "tiePolicy": "full tie group exceeding remaining slots is not broken by code order"
+    },
+    "filters": {
+      "listedDays": 90,
+      "noST": true,
+      "epsPositive": true,
+      "bookPositive": true,
+      "minAmountYuan": 50000000,
+      "maxTurnoverPct": 15,
+      "absChangePctBelow": 7
+    },
+    "execution": {
+      "entry": "next trading day open",
+      "maxOpenGap": 0.02,
+      "exit": "signal+h close",
+      "lot": "688* 200 shares; others 100 shares",
+      "limitDownSell": "defer, never force-sell at limit-down close",
+      "suspended": "skip entry; keep cash; no replacement after open"
+    }
+  },
+  "buffer": {
+    "enabled": false,
+    "topN": 20,
+    "note": "E3 前20续持仅作为平行观察；主候选不加缓冲"
+  },
+  "challengers": [
+    {
+      "model": "M1",
+      "horizon": 5,
+      "note": "5日相对市场等权收益回归（平方损失树）"
+    },
+    {
+      "model": "M1IND",
+      "horizon": 5,
+      "note": "5日相对行业等权收益回归"
+    },
+    {
+      "model": "M1RIDGE",
+      "horizon": 5,
+      "note": "岭回归基线（仅作为基线）"
+    },
+    {
+      "model": "M2",
+      "horizon": 5,
+      "note": "两阶段期望收益（对数损失分类树→2024等渗校准p；回归估计上涨/下跌幅度），扣费筛选"
+    },
+    {
+      "model": "M0",
+      "horizon": 10,
+      "note": "10日方向标签重训"
+    },
+    {
+      "model": "M1",
+      "horizon": 10,
+      "note": "10日相对收益回归"
+    },
+    {
+      "model": "M2",
+      "horizon": 10,
+      "note": "10日两阶段期望收益"
+    }
+  ],
+  "reviewCriteria": {
+    "forwardDays": "严格连续 >= 60 个新交易日触发首次评审；严格连续 >= 120 个新交易日触发晋升评审（政策 A：自冻结后首个有效信号日/最近一次缺口之后的连续记录；缺口不补、不插值，任一交易日缺失则该连续段重新起算）",
+    "labels": "5/10 日标签充分到期（10 日至少首批到期）",
+    "rankIC": "候选相对同持有期 M0 的前瞻 RankIC 配对改善，日期分块 bootstrap（主块4，敏感性2/6）95% 置信区间下界 > 0",
+    "netReturn": "单边 7bp 与 20bp（卖出另加 5bp）两档前瞻累计净收益均高于 M0-5d 基线",
+    "drawdown": "前瞻信号级回撤不扩大（纸面逐日回撤另作门槛）",
+    "decision": "严格连续 60 日仅触发首次评审/诊断（不切换）；严格连续 120 日且全部条件满足仅进入“是否小规模实盘试点”的人工决策；不自动切换、不自动实盘",
+    "paper": "纸面主情景（现实-中性+冲击）累计为正且最大回撤 <= 25%（连续 >= 60 日记录）"
+  },
+  "frozenAt": null,
+  "version": null,
+  "status": "unfrozen-example"
+}

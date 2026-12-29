@@ -1,0 +1,119 @@
+{
+  "id": "lanquant42-experiments-v1",
+  "hypotheses": {
+    "H1": "Relative-return or expected-return targets (M1/M2) improve rank IC and top-10 net return over M0 on the same dates/tradable sample.",
+    "H2": "10-day rebalance with 10-day labels reduces cost drag and improves net return relative to 5-day rotation.",
+    "H3": "A top-20 buffer reduces turnover and improves net return at both cost levels without hurting rank IC.",
+    "H4": "Capacity constraints at 300万-1000万 materially reduce fill/return; 1% of 20-day average amount is a better cap basis than signal-day amount.",
+    "H5": "Any historical improvement is fragile / not established under the pre-registered replacement rule."
+  },
+  "models": {
+    "M0": {
+      "task": "direction classification (5d baseline; also 10d retrain for E2)",
+      "target": "up if adjusted close(t+h) > adjusted open(t+1), cross-section demeaned by same-day up-rate",
+      "select": "t in {8,20,40}, prior in {base,(base+.5)/2,.5}, scale in {.5,1,1.5}; pick lowest 2024 validation Brier among prior=0.5; same protocol for h=5 and h=10"
+    },
+    "M1": {
+      "task": "squared-error regression on relative return",
+      "target": "r_h - equal-weight market mean of same signal date (primary); r_h - industry equal-weight mean (M1IND; sector with >=5 valid stocks else market mean; fallback count reported)",
+      "select": "t in {8,20,40} by 2024 mean daily RankIC on validation target; same config as M0 tree kernel (depth 2, lr .24, minLeaf 2000, lambda 1800, 32 bins); no prior/scale; output not clamped to probability"
+    },
+    "M1RIDGE": {
+      "task": "regularized linear baseline on the same 16 standardized features and market-relative target",
+      "select": "lambda in {1,10,100} by 2024 mean daily RankIC"
+    },
+    "M2": {
+      "task": "two-stage expected return",
+      "stage1": "logistic-loss GBDT classifier (task book: classification uses log loss; same depth 2/lr .24/minLeaf 2000/lambda 1800/32 bins; Newton leaves; t in {8,20,40} by 2024 validation log loss); its probabilities are then calibrated by isotonic regression fitted only on 2024 validation predictions",
+      "stage2": "u = squared-error tree regression on up-rows target r; d = squared-error tree regression on down-rows target -r; t in {8,20,40} by 2024 validation MSE on the relevant subset",
+      "expectedGross": "p*u - (1-p)*d with u,d clipped at >=0",
+      "selection": "rank by expectedGross; require expectedNet = expectedGross - roundTripCost > 0, where roundTripCost = 2*sideCost + 5bp (19bp at 7bp, 45bp at 20bp); fees charged once in the ledger"
+    },
+    "features": "exactly the frozen 16 dailyModel inputs for all models; no new features are added in this round (5/20/60d additions are future work)"
+  },
+  "experiments": {
+    "E0": {
+      "change": "none",
+      "goal": "reproduce 4.1 baseline (frozen window) and verify 892 closes, cumulative return, DD, fees; also report the 12-day incremental window 2026-12-11..12-28 as operational extension (not a new sample claim)",
+      "control": "4.1 parameter table row '4.1 成交额,7' and '4.1 成交额,20'"
+    },
+    "E1": {
+      "change": "target/model only (M0 vs M1 vs M1IND vs M1RIDGE vs M2)",
+      "hold": "h=5 and h=10 separately",
+      "common": "same signal dates where both yearOK5 and yearOK10 hold; same guard-passing tradable rows with valid returns for both horizons",
+      "fullCoverage": "each model's full-coverage RankIC/all rows reported separately",
+      "portfolio": "same rules as E0 but ranking by model score; M2 requires expectedNet>0; tie rule identical"
+    },
+    "E2": {
+      "change": "rebalance frequency + label horizon",
+      "variants": [
+        "5d score, rebalance every 10 trading days, hold 10 sessions (original 5d score downsampled)",
+        "10d-label retrained model (M0-10d) rebalanced every 10 trading days, hold 10 sessions"
+      ],
+      "offsets": "all 10 starting offsets o=0..9 (signal dates j0+o+10k); report every offset plus mean/range",
+      "control": "E0 5d/5d on the same window",
+      "entryExit": "buy the open after signal day, sell the close of signal day + hold"
+    },
+    "E3": {
+      "change": "buffer rule",
+      "buffer": "held names still ranked in the top 20 (guards-passing pool, raw rank by score) are retained; vacancies are filled from the top-10 list (industry cap counted on retained+new)",
+      "execution": "both buffer and control execute at next-day open (signal s -> s+1 open); control sells all and buys top-10 at the same open",
+      "control": "next-open full replacement with same ranking/dates; E0 reported as reference only"
+    },
+    "E4": {
+      "change": "capital and capacity cap",
+      "capital": [
+        1000000,
+        3000000,
+        5000000,
+        10000000
+      ],
+      "capBasis": [
+        "signal-day amount * 1%",
+        "20-trading-day average amount * 1%"
+      ],
+      "sensitivity": "capPct {0.5%,1%,2%} at capital 1000万 for both bases; buy trim/block diagnostics reported",
+      "otherRules": "same as E0 (M0, 5d, 7bp primary and 20bp secondary)"
+    }
+  },
+  "validation": {
+    "rankIC": "Spearman between predicted score and realized h-day return per signal day; primary = guard-passing valid-return rows; secondary = all valid rows; report mean, SD, positive share",
+    "topDecile": "top 10% mean return minus bottom 10% mean return per signal day (diagnostic only, no shorting assumption)",
+    "top10": "equal-weight top-10 cohort gross return and net return (round-trip 19bp at 7bp cost) per signal day",
+    "direction": "daily and pooled AUC, hit rate, post-hoc majority baseline, Brier, 10-bin calibration table",
+    "tieShuffle": "200 random tie orders (seed 20261228 sequence) on the E0 candidate set; report total/2026/DD distribution",
+    "matchedControl": "same industry, amount within 0.5x-2x, same entry date, equal invested amount, non-bought and open-tradable peers; 200 seeds (seed 20261229 sequence); report 2025/2026 diff distribution",
+    "bootstrap": "circular block bootstrap on signal days, 10,000 replicates, main block = 4 consecutive signal days; sensitivity block = 2 and 6; block >= label overlap (h=5:1, h=10:2 signal days); paired differences resample the same blocks; seed 42; report mean and 95% percentile CI",
+    "regimeLayers": "index 20-day trend, index 20-day volatility, equal-weight advance ratio on the signal day; thresholds = 1/3 and 2/3 quantiles computed ONLY on 2019-2023 training signal days; single-dimension terciles; per layer: n days, RankIC, cohort net return (7bp), sub-portfolio max drawdown, matched diff; no regime-switching model is trained",
+    "calibration": "for M0 (raw) and M2 (isotonic p): 10-bin calibration on test period; 2024 calibration reported separately"
+  },
+  "primaryMetrics": [
+    "mean daily RankIC (tradable, paired difference vs M0)",
+    "top-10 cohort net return at 7bp and 20bp",
+    "full-period net return and max drawdown",
+    "top-decile spread (diagnostic)"
+  ],
+  "secondaryMetrics": [
+    "AUC / hit / Brier / majority baseline",
+    "turnover, fees, exposure, flat days, blocked orders, capacity trims",
+    "matched-control diff",
+    "tie-shuffle and bootstrap distributions"
+  ],
+  "seeds": {
+    "tieShuffle": 20261228,
+    "matchedControl": 20261229,
+    "bootstrap": 42
+  },
+  "replacementCriteria": {
+    "forward": ">= 60 new trading days after the 4.2 freeze, labels fully matured; backfilled 2026-12-11..12-28 does NOT count",
+    "rankIC": "95% bootstrap interval lower bound of the paired RankIC improvement > 0",
+    "net": "net return higher than baseline at both 7bp and 20bp costs",
+    "risk": "max drawdown not larger than baseline",
+    "rule": "all conditions must hold simultaneously; 60 days only triggers review; otherwise keep 4.1 as default and continue observing"
+  },
+  "failureCriteria": {
+    "noImprovement": "if no candidate clears the replacement criteria on the historical diagnostic, conclusion = no demonstrated improvement; keep 4.1/default and report",
+    "invalid": "if data coverage < 95%, date mismatch, or unit/price checks fail, do not publish new signals; retain last good batch",
+    "overfitGuard": "no new features, model families or LLM factors are added before E1-E4 complete; 2024-2026 are not treated as unseen test data"
+  }
+}
