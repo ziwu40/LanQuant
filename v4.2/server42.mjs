@@ -22,7 +22,7 @@ const candidate = JSON.parse(readFileSync(ROOT + 'candidate42.json', 'utf8'))
 const models = read('models42', null)
 let forwardCache = { at: 0, records: [] }
 
-function localNow() { const t = Date.now() + 28800000; return { date: new Date(t).toISOString().slice(0, 10), hour: new Date(t).getUTCHours() + 8 } }
+function localNow() { const t = Date.now() + 28800000; return { date: new Date(t).toISOString().slice(0, 10), hour: new Date(t).getUTCHours() } }
 function expectedForwardDate() {
   const { date, hour } = localNow()
   let d = date
@@ -78,7 +78,7 @@ function info() {
     experiments: { id: exps.id, writtenAt: exps.writtenAt, writtenBefore: exps.writtenBefore, primaryMetrics: exps.primaryMetrics, replacementCriteria: exps.replacementCriteria },
     models: models ? { generated: models.generated, end: models.end, config: models.config, M0_h5: { t: models.results[5].M0.t, prior: models.results[5].M0.prior, scale: models.results[5].M0.scale, valBrier: models.results[5].M0.valBrier, trees: models.results[5].M0.trees.length }, M0_h10: { t: models.results[10].M0.t, prior: models.results[10].M0.prior, scale: models.results[10].M0.scale, trees: models.results[10].M0.trees.length }, M1_h5: { t: models.results[5].M1.t }, M2_h5: { uT: models.results[5].M2.uT, dT: models.results[5].M2.dT }, M1RIDGE_h5: { lambda: models.results[5].M1RIDGE.lambda } } : null,
     tracking: { stage: tracking?.stage || null, time: tracking?.time || null, date: tracking?.date || null },
-    forward: { records: records.length, firstDate: records[0]?.date || null, lastDate: last, expectedDate: expected, stale, staleReason: stale ? (records.length ? `最新冻结 ${last}，应截至 ${expected}；等待盘后免费跟踪` : `尚无前瞻记录；2026-12-11..12-28 为回补，不计前瞻；首日前瞻为 2026-12-29`) : '', matured5: fsum?.matured5 ?? 0, matured10: fsum?.matured10 ?? 0, eligibleForReview: fsum?.eligibleForReview ?? false, minForwardDays: 60 },
+    forward: { records: records.length, firstDate: records[0]?.date || null, lastDate: last, expectedDate: expected, stale, staleReason: stale ? (records.length ? `最新冻结 ${last}，应截至 ${expected}；等待盘后免费跟踪（每日 19:35 冻结，20:30 重试）` : `尚无前瞻记录；2026-12-11..12-28 为回补，不计前瞻；首日前瞻为 2026-12-29`) : '', matured5: fsum?.matured5 ?? 0, matured10: fsum?.matured10 ?? 0, eligibleForReview: fsum?.eligibleForReview ?? false, minForwardDays: 60 },
     replacement: val ? { forwardDays: val.forwardDays, labelsMatured: val.labelsMatured, rows: val.replacement } : null,
     news: { ...newsStats(), thsCheck: read('ths42_check', null)?.summary || null },
     paper: (() => { const p = read('paper42', null); return p ? { status: p.status, records: p.records, mainLabel: p.mainLabel, risk: p.risk || null, benchmark: p.benchmark || null, scenarios: p.scenarios.map(s => ({ key: s.key, label: s.label, total: s.total, dd: s.dd })) } : null })(),
