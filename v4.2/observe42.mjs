@@ -10,7 +10,7 @@
 //   --snapshot           one read-only quote/book snapshot right now
 // Outputs: 4.2开盘可执行性观察.csv, data/observe42/<date>/summary.json, data/observe42/<date>/snap_*.json.gz
 import fs from 'node:fs'
-import { gzipSync } from 'node:zlib'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import { read, folder, day } from './sources.mjs'
 import { openDay } from './market4.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -135,7 +135,8 @@ export function latestForwardTargets() {
   if (!fs.existsSync(dir)) return { date: null, targets: [] }
   const files = fs.readdirSync(dir).filter(f => /^\d{4}-\d\d-\d\d\.gz$/.test(f)).sort()
   if (!files.length) return { date: null, targets: [] }
-  const rec = JSON.parse(fs.readFileSync(dir + '/' + files[files.length - 1], 'utf8'))
+  // forward42/<date>.gz is gzip-compressed JSON (write-once ledger); decode before parsing.
+  const rec = JSON.parse(gunzipSync(fs.readFileSync(dir + '/' + files[files.length - 1])).toString('utf8'))
   const db = read('universe'), listings = read('listings4', {})
   const venue = c => (db.stocks[c]?.venue || listings[c]?.venue || (/^(6|9)/.test(c) ? 'SH' : 'SZ'))
   const out = [], seen = new Set()
