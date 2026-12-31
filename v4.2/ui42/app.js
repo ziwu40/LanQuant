@@ -378,8 +378,19 @@ function renderPaper(p) {
 async function main() {
   try {
     const info = await getJson('/api/info')
+    const [lab, val, res, fw, nw, paperData] = await Promise.all([getJson('/api/lab').catch(e => ({ error: e.message })), getJson('/api/validate').catch(e => ({ error: e.message })), getJson('/api/resample').catch(e => ({ error: e.message })), getJson('/api/forward').catch(e => ({ error: e.message })), getJson('/api/news').catch(e => ({ error: e.message })), getJson('/api/paper').catch(e => ({ error: e.message }))])
+    const lastRec = fw.records && fw.records.length ? fw.records[fw.records.length - 1] : null
+    if (lastRec) {
+      if (!info.tracking || !info.tracking.date || lastRec.date >= info.tracking.date) info.tracking = { stage: '已冻结当日分数', date: lastRec.date, time: lastRec.time }
+      if (fw.tracking) fw.tracking = { ...fw.tracking, stage: '已冻结当日分数', date: lastRec.date, time: lastRec.time }
+      if (info.forward) {
+        info.forward.records = fw.records.length
+        info.forward.firstDate = fw.records[0].date
+        info.forward.lastDate = lastRec.date
+        if (fw.expected && lastRec.date >= fw.expected) { info.forward.stale = false; info.forward.expectedDate = fw.expected; info.forward.staleReason = '' }
+      }
+    }
     renderOverview(info)
-    const [lab, val, res, fw, nw, pp] = await Promise.all([getJson('/api/lab').catch(e => ({ error: e.message })), getJson('/api/validate').catch(e => ({ error: e.message })), getJson('/api/resample').catch(e => ({ error: e.message })), getJson('/api/forward').catch(e => ({ error: e.message })), getJson('/api/news').catch(e => ({ error: e.message })), getJson('/api/paper').catch(e => ({ error: e.message }))])
     renderReplacement(info, val)
     renderLab(lab)
     renderValidate(val)
@@ -387,7 +398,7 @@ async function main() {
     renderResample(res)
     renderForward(fw, info)
     renderNews(nw)
-    renderPaper(pp)
+    renderPaper(paperData)
     try { $('scale-body').innerHTML = renderScale(info) } catch (e) { $('scale-body').textContent = '口径面板生成失败：' + e.message }
     try { $('health-body').innerHTML = renderHealth(info) } catch (e) { $('health-body').textContent = '健康/进度面板生成失败：' + e.message }
     try { $('verify-body').innerHTML = renderVerify(info) } catch (e) { $('verify-body').textContent = '核验面板生成失败：' + e.message }
