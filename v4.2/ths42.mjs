@@ -15,7 +15,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const THS_HEADERS = { 'User-Agent': UA, Referer: 'https://stockpage.10jqka.com.cn/', Accept: '*/*' }
 const num = x => x === '' || x == null ? NaN : +x
 
-// Parse the public daily quote wrapper and return normalized rows.
+// Parse `quotebridge_v6_line_hs_600519_00_2026({...})` -> { name, rows: [{date,open,high,low,close,volume,amount,turnover}] }
 export function parseThsLine(text) {
   const s = String(text || '')
   const a = s.indexOf('('), b = s.lastIndexOf(')')
@@ -38,15 +38,16 @@ export function parseThsRow(f) {
   if (!(r.open > 0 && r.high > 0 && r.low > 0 && r.close > 0) || !(r.high >= Math.max(r.open, r.close) - 0.011) || !(r.low <= Math.min(r.open, r.close) + 0.011)) return null
   return r
 }
-async function fetchText(url, { timeout = 12000 } = {}) {
+async function fetchText(url, { timeout = 12000, attempts = 2, wait5xx = 4500, waitRate = 4500, waitErr = 2000 } = {}) {
   let last = ''
-  for (let a = 0; a < 2; a++) {
+  for (let a = 0; a < attempts; a++) {
     try {
       const r = await fetch(url, { headers: THS_HEADERS, redirect: 'follow', signal: AbortSignal.timeout(timeout) })
-      if (r.status === 403 || r.status === 429 || r.status >= 500) { last = 'HTTP ' + r.status; await wait(4500 * (a + 1)); continue }
+      if (r.status === 403 || r.status === 429) { last = 'HTTP ' + r.status; await wait(waitRate * (a + 1)); continue }
+      if (r.status >= 500) { last = 'HTTP ' + r.status; await wait(wait5xx * (a + 1)); continue }
       if (!r.ok) throw Error('HTTP ' + r.status)
       return await r.text()
-    } catch (e) { last = e.message; await wait(2000 * (a + 1)) }
+    } catch (e) { last = e.message; await wait(waitErr * (a + 1)) }
   }
   throw Error(last || 'fetch failed')
 }
@@ -69,6 +70,31 @@ export async function thsLast(code, { adj = '00', maxDate = null } = {}) {
   let rows = parsed.rows
   if (maxDate) rows = rows.filter(r => r.date <= maxDate)
   return { code, name: parsed.name, rows }
+}
+
+// Full-market window check helper (window ends 2026-12-28, within last ~140 sessions).
+// Observed 2026-12-30: the per-year file often returns HTTP 500 under load while last.js responds;
+// prefer last.js, then fall back to the year file when last.js fails or lacks required dates.
+// (Record verification of 12-29/12-30 still uses thsDaily/2026.js, because last.js 12-30 can be partial.)
+export async function thsDailyForCheck(code, { year = '2026', adj = '00', maxDate = null, requiredDates = [], options = {} } = {}) {
+  const urls = [
+    `https://d.10jqka.com.cn/v6/line/hs_${code}/${adj}/last.js`,
+    `https://d.10jqka.com.cn/v6/line/hs_${code}/${adj}/${year}.js`,
+  ]
+  let best = null, lastErr = null
+  for (const url of urls) {
+    try {
+      const parsed = parseThsLine(await fetchText(url, options))
+      let rows = parsed.rows
+      if (maxDate) rows = rows.filter(r => r.date <= maxDate)
+      const cand = { code, name: parsed.name, rows }
+      if (!best || rows.length > best.rows.length) best = cand
+      const have = new Set(rows.map(r => r.date))
+      if (!requiredDates.length || requiredDates.every(d => have.has(d))) return cand
+    } catch (e) { lastErr = e }
+  }
+  if (best) return best
+  throw lastErr || Error('fetch failed')
 }
 
 // ---------- cross-check against history42 ----------
@@ -212,7 +238,7 @@ function writeFullOutputs(targets, results, meta = {}) {
   const pass = cached.filter(x => x.ok)
   const turnDev = cached.filter(x => (x.turnDiff || 0) > 0)
   const sum = {
-    checkedAt: new Date().toISOString(), source: '同花顺 d.10jqka.com.cn/v6/line/hs_<code>/00/2026.js (不复权)',
+    checkedAt: new Date().toISOString(), source: '同花顺 d.10jqka.com.cn/v6/line/hs_<code>/00/last.js 优先、2026.js 兜底（不复权；窗口 2026-12-11..12-28 在 last.js 最近 140 交易日内；12-29/12-30 记录复核仍用 2026.js）',
     targetCodes: targets.length, fetched: cached.length, pending, pass: pass.length, mismatch: mism.length, errors: errs.length,
     passRate: cached.length ? pass.length / cached.length : null,
     barsCompared: cached.reduce((n, x) => n + x.pass + x.fail, 0), barsPass: cached.reduce((n, x) => n + x.pass, 0),
@@ -256,7 +282,11 @@ export async function checkAllThs({ codes = null, year = '2026', delay = 1500, m
     const code = targets[i], s = inc.stocks[code]
     const bars = s?.bars || []
     try {
-      const ths = await thsDaily(code, { year, adj: '00', maxDate: '2026-12-28' })
+      const ths = await thsDailyForCheck(code, {
+        year, adj: '00', maxDate: '2026-12-28',
+        requiredDates: bars.map(b => b[0]),
+        options: { attempts: 2, wait5xx: 1200, waitRate: 5000, waitErr: 1000 },
+      })
       errStreak = 0
       const byDate = new Map(ths.rows.map(r => [r.date, r]))
       let pass = 0, fail = 0, thsMissing = 0, turnDiff = 0; const fails = [], turnFails = [], comparedDates = [], missingDates = []
@@ -316,17 +346,17 @@ async function main() {
     return
   }
   if (process.argv.includes('--check-all')) {
-    const delay = +(arg('--delay') || 1500), maxMinutes = +(arg('--max-minutes') || 180), limit = +(arg('--limit') || 0)
+    const delay = +(arg('--delay') || 1500), maxMinutes = +(arg('--max-minutes') || 180), limit = +(arg('--limit') || 0), maxErrors = +(arg('--max-errors') || 4)
     let codes = null
     const cs = arg('--codes'); if (cs) codes = String(cs).split(',').map(s => s.trim()).filter(Boolean)
     if (process.argv.includes('--reset')) { try { fs.rmSync(FULL_CACHE, { recursive: true, force: true }) } catch {} }
     if (!codes && limit > 0) codes = Object.keys(read('inc42').stocks).sort().slice(0, limit)
     const t0 = Date.now()
     console.log('THS full-market check start; targets', codes ? codes.length : Object.keys(read('inc42').stocks).length, 'delay', delay + 'ms', 'maxMinutes', maxMinutes)
-    const res = await checkAllThs({ codes, delay, maxMinutes })
+    const res = await checkAllThs({ codes, delay, maxMinutes, maxConsecutiveErrors: maxErrors })
     console.log('THS full check done in', ((Date.now() - t0) / 1000).toFixed(1) + 's', JSON.stringify(res.summary))
     return
   }
-  console.log('usage: node ths42.mjs --quote 600519 | --check [--codes 60] [--verbose] | --check-all [--delay 1500] [--max-minutes 180] [--limit N] [--codes ..] [--reset]')
+  console.log('usage: node ths42.mjs --quote 600519 | --check [--codes 60] [--verbose] | --check-all [--delay 1500] [--max-minutes 180] [--max-errors 4] [--limit N] [--codes ..] [--reset]')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(e => { console.error('ths42:', e.message); process.exitCode = 1 })
