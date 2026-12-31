@@ -7,6 +7,7 @@
 //   pre-registered forward criteria (60+ days, matured labels, RankIC/net/DD) are met.
 // No paid API. Not investment advice. No broker connection.
 import fs from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { read, save, folder, day } from './sources.mjs'
 import { nextDate, openDay } from './market4.mjs'
 import { simulate, buildBase, costCharge } from './sim42.mjs'
@@ -115,7 +116,8 @@ export function loadForwardRecords() {
   const out = []
   for (const f of files) {
     try {
-      const rec = JSON.parse(fs.readFileSync(dir + '/' + f, 'utf8'))
+      // forward records are gzip JSON (write-once ledger); decode before parsing.
+      const rec = JSON.parse(gunzipSync(fs.readFileSync(dir + '/' + f)).toString('utf8'))
       if (rec.date > '2026-12-28') out.push(rec)
     } catch {}
   }
